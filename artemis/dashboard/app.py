@@ -362,7 +362,7 @@ with tab7:
 # ---------------------------------------------------------------------------
 REWARD_LABELS = {
     "return_weight": ("Return weight", "How much the AI is rewarded for making money. Higher = cares more about profit."),
-    "transaction_cost": ("Transaction cost", "Penalty per trade. More negative = trading costs more (this actually reduces real rupee returns, not just the training signal)."),
+    "transaction_cost": ("Transaction cost", "Reward penalty per trade. More negative = trading is punished more in the reward. The real brokerage cost (0.1% per trade) is fixed and not affected by this slider."),
     "drawdown_penalty": ("Drawdown penalty", "How harshly a dip below the portfolio's peak value is punished. More negative = more risk-averse, panickier agent."),
     "holding_bonus": ("Holding bonus", "Reward for continuing to hold a position that's currently winning."),
     "profit_take_bonus": ("Profit-take bonus", "Reward for selling while sitting on a profit, i.e. locking in gains."),
@@ -373,9 +373,9 @@ REWARD_LABELS = {
 def _run_sandbox_episode(model, df, reward_config):
     # runs one real (deterministic) episode with the frozen model using a custom reward_config.
     # the agent's trading decisions don't change here -- same model, same observations, and
-    # reward_config never feeds into what the policy actually sees. but the real transaction_cost
-    # and the recorded reward signal DO change, which is what makes this demo meaningful without
-    # having to retrain anything live
+    # reward_config never feeds into what the policy actually sees, and the real trading cost is
+    # fixed (env.trading_env.MARKET_COST_RATE). What DOES change is the recorded reward signal,
+    # which the diagnostic LSTM reads, so the diagnosis can change without retraining anything
     env = TradingEnv(df, reward_config=reward_config)
     obs, _ = env.reset()
     done = False
@@ -395,9 +395,9 @@ with tab8:
     st.subheader("Reward Sandbox — tweak the reward weights and watch it play out live")
     st.caption(
         "The trained agent's trading decisions are frozen (same brain, same market signals in). "
-        "What changes when you move these sliders: the real transaction cost deducted on every "
-        "trade, and the reward signal fed to the diagnostic LSTM -- so you can watch the economic "
-        "outcome AND the diagnosis change in response to the exact same trading session."
+        "What changes when you move these sliders is the reward signal fed to the diagnostic "
+        "LSTM, so you can watch the diagnosis change for the exact same trading session. The "
+        "real trading cost (0.1% per trade) is fixed, so the rupee outcome stays the same."
     )
 
     sb_regime = st.selectbox("Select regime", REGIMES, key="sandbox_regime")

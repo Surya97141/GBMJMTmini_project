@@ -12,6 +12,10 @@ np.random.seed(SEED)
 
 NORM_COLS = ["Close", "rsi", "macd_signal", "bb_position", "ema_distance", "volume_ratio"]
 
+# Rows needed before the expanding min/max in normalise() is trusted. The first
+# NORM_WARMUP - 1 rows of every period are dropped.
+NORM_WARMUP = 20
+
 
 def raw_close(df: pd.DataFrame) -> pd.Series:
     # real (un-normalised) close price, whether or not df has been min-max scaled
@@ -32,10 +36,6 @@ class DataPipeline:
         "sensex": "^BSESN",
         "gold": "GC=F",
     }
-
-    def __init__(self):
-        self._min=None
-        self._max = None
 
     def fetch_raw(self, start: str, end: str, ticker: str = None) -> pd.DataFrame:
         ticker = ticker or self.TICKER
@@ -66,43 +66,35 @@ class DataPipeline:
         df["volume_ratio"] = volume / (volume.rolling(20).mean() + 1e-9)
         return df.dropna()
 
-    def normalise(self, df: pd.DataFrame, fit: bool = True) -> pd.DataFrame:
+    def normalise(self, df: pd.DataFrame) -> pd.DataFrame:
+        # Causal min-max scaling: each row is scaled with the min and max seen up to and
+        # including that day, never with later prices. (Scaling with the whole period's
+        # min/max would tell the agent where the price ends up: look-ahead bias.)
         df = df.copy()
         df["Close_raw"] = df["Close"]
-        if fit or self._min is None:
-            self._min = df[NORM_COLS].min()
-            self._max = df[NORM_COLS].max()
-        denom = (self._max - self._min).replace(0, 1e-9)
-        df[NORM_COLS] = (df[NORM_COLS] - self._min) / denom
-        df[NORM_COLS] = df[NORM_COLS].clip(0, 1)
-        return df
+        lo = df[NORM_COLS].expanding(min_periods=NORM_WARMUP).min()
+        hi = df[NORM_COLS].expanding(min_periods=NORM_WARMUP).max()
+        scaled = (df[NORM_COLS] - lo) / (hi - lo).replace(0, np.nan)
+        df[NORM_COLS] = scaled.fillna(0.5).clip(0, 1)
+        return df.iloc[NORM_WARMUP - 1:]
 
     def get_regime(self, regime: str, normalise: bool = True, ticker: str = None) -> pd.DataFrame:
         start, end = self.REGIME_DATES[regime]
         df = self.fetch_raw(start, end, ticker=ticker)
         df = self.add_indicators(df)
         if normalise:
-            df = self.normalise(df, fit=True)
+            df = self.normalise(df)
         return df
 
     def split_all(self) -> dict:
-        bull_df = self.get_regime("bull")
-
-        bear_raw = self.get_regime("bear", normalise=False)
-        bear_df = self.normalise(bear_raw, fit=False)
-
-        sideways_raw = self.get_regime("sideways", normalise=False)
-        sideways_df = self.normalise(sideways_raw, fit=False)
-
-        return {"bull": bull_df, "bear": bear_df, "sideways": sideways_df}
+        return {regime: self.get_regime(regime) for regime in self.REGIME_DATES}
 
     def get_cross_market(self, market_name: str) -> pd.DataFrame:
         ticker = self.CROSS_MARKET_TICKERS[market_name]
         start, end = self.REGIME_DATES["bull"][0], self.REGIME_DATES["sideways"][1]
         df = self.fetch_raw(start, end, ticker=ticker)
         df = self.add_indicators(df)
-        df = self.normalise(df, fit=True)
-        return df
+        return self.normalise(df)
 
 
 if __name__ == "__main__":

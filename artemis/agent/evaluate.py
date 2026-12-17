@@ -6,14 +6,20 @@ from env.trading_env import TradingEnv
 
 SEED = 42
 
+# Each evaluation episode is a ~6-month window starting on a different day. With a
+# deterministic policy, episodes that all start on day 0 of the same data are identical,
+# so "10 episodes" would really be one. Seeds are fixed, so two evaluations with the
+# same n_episodes use the same windows and their Sharpe ratios can be compared directly.
+EVAL_WINDOW = 126
+
 
 def evaluate(model, regime, n_episodes=10, df=None, reward_config=None) -> dict:
     if df is None:
         df = DataPipeline().get_regime(regime)
     all_returns, all_drawdowns, all_trades, all_daily = [], [], [], []
-    for _ in range(n_episodes):
-        env = TradingEnv(df, reward_config)
-        obs, _ = env.reset()
+    for i in range(n_episodes):
+        env = TradingEnv(df, reward_config, max_episode_steps=EVAL_WINDOW, random_start=True)
+        obs, _ = env.reset(seed=SEED + i)
         done = False
         while not done:
             action, _ = model.predict(obs, deterministic=True)

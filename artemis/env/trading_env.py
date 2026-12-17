@@ -8,6 +8,12 @@ from data.fetcher import raw_close
 SEED = 42
 np.random.seed(SEED)
 
+# Real brokerage + slippage charged on every buy and sell (0.1% of the traded value).
+# It is a property of the market, so it is NOT part of the reward config: the
+# meta-policy can change how much the agent is *penalised* for trading
+# (reward_config["transaction_cost"]), but it can never make trading free.
+MARKET_COST_RATE = 0.001
+
 DEFAULT_REWARD_CONFIG = {
     "return_weight": 1.0,
     "transaction_cost": -0.001,
@@ -30,19 +36,25 @@ REWARD_CONFIG_BOUNDS = {
 class TradingEnv(gymnasium.Env):
     metadata = {"render_modes": []}
 
-    def __init__(self, df, reward_config=None, initial_capital=100000.0, max_episode_steps=252):
+    def __init__(self, df, reward_config=None, initial_capital=100000.0, max_episode_steps=252,
+                 random_start=False):
         super().__init__()
         self.df = df.reset_index(drop=True)
         self.reward_config = reward_config.copy() if reward_config else DEFAULT_REWARD_CONFIG.copy()
         self.initial_capital = initial_capital
         self.max_steps = min(max_episode_steps, len(self.df) - 1)
+        # random_start: begin each episode on a random day (seeded through reset(seed=...)),
+        # so that evaluation episodes cover different stretches of the data
+        self.random_start = random_start
         self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(10,), dtype=np.float32)
         self.action_space = spaces.Discrete(3)
         self.reset()
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
-        self.step_idx = 0
+        span = len(self.df) - 1 - self.max_steps
+        self.start_idx = int(self.np_random.integers(0, span + 1)) if (self.random_start and span > 0) else 0
+        self.step_idx = self.start_idx
         self.cash = self.initial_capital
         self.shares = 0.0
         self.position = 0
@@ -63,29 +75,35 @@ class TradingEnv(gymnasium.Env):
         row = self.df.iloc[self.step_idx]
         price = self._price(self.step_idx)
         prev_value = self.portfolio_value
+        traded = False
+        sold_at_profit = False
 
         if action == 0 and self.position != 1:
             if self.position == -1:
                 self.cash += self.shares * price
                 self.shares = 0
-            cost = self.cash * abs(self.reward_config["transaction_cost"])
+            cost = self.cash * MARKET_COST_RATE
             self.shares = (self.cash - cost) / price
             self.cash = 0.0
             self.position = 1
             self.entry_price = price
             self.days_held = 0
             self.trade_log.append({"step": self.step_idx, "action": "BUY", "price": price})
+            traded = True
 
-        elif action == 2 and self.position != -1:
-            if self.position == 1:
-                self.cash = self.shares * price
-                self.shares = 0.0
-                cost = self.cash * abs(self.reward_config["transaction_cost"])
-                self.cash -= cost
+        elif action == 2 and self.position == 1:
+            # selling only counts when there is something to sell: a SELL while already
+            # flat is a no-op, not a trade, so it is neither logged nor penalised
+            sold_at_profit = price > self.entry_price
+            self.cash = self.shares * price
+            self.shares = 0.0
+            cost = self.cash * MARKET_COST_RATE
+            self.cash -= cost
             self.position = 0
             self.entry_price = 0.0
             self.days_held = 0
             self.trade_log.append({"step": self.step_idx, "action": "SELL", "price": price})
+            traded = True
 
         self.portfolio_value = self.cash + self.shares * price
         self.peak_value = max(self.peak_value, self.portfolio_value)
@@ -96,7 +114,7 @@ class TradingEnv(gymnasium.Env):
         daily_ret = (self.portfolio_value - prev_value) / (prev_value + 1e-9)
         self.daily_returns.append(daily_ret)
 
-        reward = self._compute_reward(action, prev_value, price)
+        reward = self._compute_reward(action, prev_value, price, traded, sold_at_profit)
 
         self.trajectory.append({
             "daily_return": float(daily_ret),
@@ -108,17 +126,19 @@ class TradingEnv(gymnasium.Env):
         })
 
         self.step_idx += 1
-        terminated = self.step_idx >= self.max_steps
+        terminated = self.step_idx - self.start_idx >= self.max_steps
         return self._get_obs(), reward, terminated, False, {}
 
-    def _compute_reward(self, action, prev_value, price):
+    def _compute_reward(self, action, prev_value, price, traded, sold_at_profit):
         daily_pnl = (self.portfolio_value - prev_value) / (prev_value + 1e-9)
-        trade_made = 1.0 if action != 1 else 0.0
+        trade_made = 1.0 if traded else 0.0
         drawdown = (self.peak_value - self.portfolio_value) / (self.peak_value + 1e-9)
         unrealised = ((price - self.entry_price) / (self.entry_price + 1e-9)
                       if self.position == 1 else 0.0)
         days_bonus = 0.01 if (self.position == 1 and unrealised > 0 and self.days_held > 0) else 0.0
-        profit_take = 1.0 if (action == 2 and unrealised > 0) else 0.0
+        # decided in step() before the sale resets the position: checking `unrealised` here
+        # would always see 0, because after a sale there is no open position any more
+        profit_take = 1.0 if sold_at_profit else 0.0
         if len(self.daily_returns) >= 20:
             rets = np.array(self.daily_returns[-20:])
             sharpe = (rets.mean() / (rets.std() + 1e-9)) * np.sqrt(252)
