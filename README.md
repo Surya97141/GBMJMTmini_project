@@ -4,6 +4,8 @@ ARTEMIS is a research prototype for automated reward engineering in reinforcemen
 
 The project uses historical NIFTY 50 data, with code for cross-market evaluation on BSE Sensex and Gold futures. It includes a Streamlit dashboard for inspecting performance, regime robustness, episode diagnostics, ablation results, meta-policy training, cross-market evaluation, and reward configurations.
 
+**Live dashboard:** <https://gbmjmtminiproject-38y377sxqyjzii6dkofbiu.streamlit.app/>
+
 > **Research disclaimer:** This is an experimental backtesting project, not financial advice or a live trading system. Historical results do not imply future performance.
 
 ## Run the dashboard
