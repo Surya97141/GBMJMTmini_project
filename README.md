@@ -13,7 +13,7 @@ From the repository root:
 ```bash
 cd artemis
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 # Fetch/cache the historical market data used by the dashboard
