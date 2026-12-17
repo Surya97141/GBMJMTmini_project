@@ -43,3 +43,7 @@ The repository includes a regime-grid Sharpe-ratio artifact at `artemis/results/
 - `artemis/experiments/` — ablation, regime, and cross-market experiments
 - `artemis/dashboard/` — Streamlit research dashboard
 - `artemis/models/`, `artemis/logs/`, `artemis/results/` — saved artifacts and outputs
+
+## License
+
+MIT. See [LICENSE](LICENSE).
