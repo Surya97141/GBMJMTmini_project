@@ -88,7 +88,7 @@ def run_meta_inference(meta_agent, lstm, base_model, regime, df,
     from agent.collect import collect_episodes
     from agent.evaluate import evaluate
     from agent.train import finetune
-    from diagnostics.diagnose import diagnose_episodes
+    from diagnostics.diagnose import diagnose_episodes, failure_distribution
 
     model = copy.deepcopy(base_model)
     reward_config=DEFAULT_REWARD_CONFIG.copy()
@@ -111,7 +111,9 @@ def run_meta_inference(meta_agent, lstm, base_model, regime, df,
         new_vec = current_vec + delta
         new_config = vector_to_reward_config(new_vec, reward_config)
 
-        new_model = finetune(model, new_config, regime, finetune_steps, df)
+        # finetune() trains in place, so the candidate is trained on a copy: if the change
+        # is rejected, `model` must still be the weights from before this iteration
+        new_model = finetune(copy.deepcopy(model), new_config, regime, finetune_steps, df)
         new_metrics = evaluate(new_model, regime, n_episodes=10, df=df, reward_config=new_config)
 
         outcome = "ACCEPTED"
@@ -128,7 +130,7 @@ def run_meta_inference(meta_agent, lstm, base_model, regime, df,
             "sharpe_before": metrics["sharpe_ratio"],
             "sharpe_after": new_metrics["sharpe_ratio"],
             "reward_config": new_config,
-            "failure_distribution": {d["failure_mode"]: 1 for d in diagnoses},
+            "failure_distribution": failure_distribution(diagnoses),
         })
         print(f"  Iter {i}: sharpe {metrics['sharpe_ratio']:.3f} -> "
               f"{new_metrics['sharpe_ratio']:.3f}  [{outcome}]")
