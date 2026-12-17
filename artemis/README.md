@@ -1,99 +1,84 @@
-# ARTEMIS:Research Grade
+# ARTEMIS: the research pipeline
 
-**A**utonomous **R**einforcement **T**rading with **E**pisode-**M**apped **I**ntelligent **S**elf-improvement
+This is the step-by-step guide to training everything from scratch. For what the project
+is and why, see the [main README](../README.md).
 
-A framework for automated reward engineering in RL-based trading via trajectory-level failure diagnosis and a learned SAC meta-policy.
+Install the dependencies from the repository root (`pip install -r requirements.txt`),
+then run every command below from inside this `artemis/` folder.
 
-## Research Contributions
-
-1. Attention-augmented LSTM for trajectory-level failure mode diagnosis
-2. SAC meta-policy that replaces hand-coded reward engineering heuristics
-3. Closed-loop framework: trade -> diagnose -> adjust -> retrain
-4. Statistical ablation across 4 conditions x 3 regimes x 5 seeds
-5. Cross-market generalization to BSE Sensex and Gold futures
-
-## Installation
+## Run order
 
 ```bash
-pip install -r requirements.txt
-```
-
-## Run Order
-
-```bash
-# 1. Download and cache NIFTY 50 (+ Sensex, Gold) data
+# 1. Download and cache NIFTY 50, Sensex and gold data (skipped if the CSVs are cached)
 python -m data.fetcher
 
-# 2. Train a base PPO agent on a regime
+# 2. Train a base PPO agent on one period
 python -m agent.train --regime bull
 
-# 3. Generate labelled failure-mode training data from broken-reward envs
+# 3. Generate labelled episodes for the LSTM from the broken-reward environments
 python -m diagnostics.gen_data --regime bull
 
-# 4. Train the attention-augmented diagnostic LSTM
+# 4. Train the attention-LSTM
 python -m diagnostics.train_lstm
 
-# 5. Train the SAC meta-policy (expensive — see cost note below)
+# 5. Train the SAC meta-policy (slow, see below)
 python -m meta.meta_train
 
-# 6. Apply the trained meta-policy at inference time
-#    (run_meta_inference is called from experiments/ and dashboard/, not a standalone CLI)
-
-# 7. Run the full ablation study (long run — see cost note below)
+# 6. Run the ablation, one period at a time (the slowest step by far)
 python -m experiments.ablation --regime bull
 
-# 8. Test cross-market generalization
+# 7. Cross-market test on Sensex and gold
 python -m experiments.cross_market
 
-# 9. Summarise ablation results with Wilcoxon significance tests
+# 8. Summarise the ablation with Wilcoxon signed-rank tests
 python -m experiments.stats
 
-# 10. Launch the dashboard
+# 9. Open the dashboard
 streamlit run dashboard/app.py
 ```
 
-## Compute Cost Notes
+The trained meta-policy is applied by `run_meta_inference` in `meta/meta_train.py`, which
+the experiments and the dashboard call. It isn't a separate command.
 
-This is a research-scale pipeline, not a quick demo:
+## How long things take
 
-- **`meta.meta_train`**: every meta-training step fine-tunes the inner PPO agent for `finetune_steps` timesteps, then evaluates and diagnoses it. Use `meta_timesteps=200, finetune_steps=5000` to sanity-check the pipeline; `meta_timesteps=2000, finetune_steps=20000` for a real research run.
-- **`experiments.ablation`**: the full grid is `4 conditions x 3 regimes x 5 seeds`, several of which nest their own finetune/diagnose loops on top of a `200000`-timestep PPO run. Run one regime at a time with `--regime`, and expect this to be the single most expensive script in the repo by a wide margin.
+This is research-scale, not a quick demo.
 
-## Tech Stack
+- **`meta.meta_train`**: every meta-step fine-tunes the PPO agent for `finetune_steps`
+  timesteps, then evaluates and diagnoses it. To check that everything runs, use
+  `meta_timesteps=200, finetune_steps=5000`. A proper run is more like
+  `meta_timesteps=2000, finetune_steps=20000`.
+- **`experiments.ablation`**: the full grid is 4 conditions × 3 periods × 5 seeds, and
+  each run starts with a 200,000-step PPO training. A single 200k-step training took
+  about 12 minutes on my machine, so do one period at a time with `--regime`.
 
-| Layer | Library |
+## The ablation
+
+| Condition | What it does |
 |---|---|
-| RL agent | stable-baselines3 (PPO) |
+| A. PPO only | No diagnosis, no reward changes |
+| B. Hand-written fixes | The LSTM's most common diagnosis picks a fixed rule (`reward/fix_applicators.py`) |
+| C. Random fixes | Same as B, but the fix is picked at random. This is the important control: if D doesn't beat C, the diagnosis isn't what's helping |
+| D. ARTEMIS | The LSTM diagnosis feeds the SAC meta-policy |
+
+`experiments/stats.py` reports mean ± std per condition and period, and Wilcoxon
+signed-rank tests of D against each of the others. I used Wilcoxon rather than a t-test
+because five seeds is too few to assume normality.
+
+## Results
+
+No results yet. The ablation hasn't been completed, and the earlier exploratory numbers
+were produced before the fixes described in the [main README](../README.md#fixes-made-in-december-2026),
+so they aren't valid. This section will get the table once the runs are redone.
+
+## Tech stack
+
+| Part | Library |
+|---|---|
+| Trading agent | stable-baselines3 (PPO) |
 | Meta-policy | stable-baselines3 (SAC) |
 | Environment | gymnasium |
-| Diagnostics | PyTorch (LSTM + multi-head self-attention) |
+| Diagnosis | PyTorch (LSTM + multi-head self-attention) |
 | Data | yfinance, pandas, ta |
-| Stats | scipy (Wilcoxon signed-rank), scikit-learn |
-| Dashboard | streamlit, plotly |
-| Utilities | numpy, matplotlib, seaborn, tqdm |
-
-## Results (placeholder — fill after running)
-
-| Condition | Bull Sharpe | Bear Sharpe | Sideways Sharpe |
-|---|---|---|---|
-| PPO only | — | — | — |
-| Hand-coded fixes | — | — | — |
-| Random fixes | — | — | — |
-| ARTEMIS (SAC) | — | — | — |
-
-## Project Layout
-
-```
-artemis/
-├── data/          # yfinance download + technical indicators (NIFTY + cross-market)
-├── env/           # TradingEnv and its deliberately "broken" reward variants
-├── agent/         # PPO train / evaluate / episode collection
-├── diagnostics/   # Attention-LSTM failure-mode + fix classifier
-├── meta/          # MetaEnv (RL-over-RL) + SAC meta-policy
-├── reward/        # Hand-coded fix applicators (ablation baseline) + reward<->vector conversions
-├── experiments/   # Ablation study, cross-market test, multi-seed runs, statistics
-├── dashboard/     # Streamlit UI (7 tabs)
-├── models/        # saved PPO, LSTM, and SAC weights
-├── logs/          # fix-loop, meta-training, and diagnosis logs
-└── results/       # ablation.json, regime_grid.json, cross_market.json, stats_report.json
-```
+| Statistics | scipy (Wilcoxon), scikit-learn |
+| Dashboard | Streamlit, Plotly |
